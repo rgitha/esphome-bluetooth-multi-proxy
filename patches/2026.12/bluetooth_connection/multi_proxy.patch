@@ -1,0 +1,412 @@
+diff --git a/bluetooth_connection/bluetooth_connection_bluedroid.cpp b/bluetooth_connection/bluetooth_connection_bluedroid.cpp
+index 5ddd1da..8e02bbd 100644
+--- a/bluetooth_connection/bluetooth_connection_bluedroid.cpp
++++ b/bluetooth_connection/bluetooth_connection_bluedroid.cpp
+@@ -19,6 +19,10 @@
+ #include <cstring>
+ #include <esp_idf_version.h>
+ 
++#ifdef USE_MULTI_PROXY
++#include "esphome/components/multi_proxy/multi_proxy.h"
++#endif
++
+ // cancel_open exists from ESP-IDF 5.5.5 and 6.0.1.
+ #if (ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 5, 5) && ESP_IDF_VERSION < ESP_IDF_VERSION_VAL(6, 0, 0)) || \
+     ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 1)
+@@ -38,6 +42,28 @@ using ble_device_base::MEDIUM_MIN_CONN_INTERVAL;
+ using esp32_ble_tracker::ClientState;
+ using esp32_ble_tracker::ConnectionType;
+ 
++#ifdef USE_MULTI_PROXY
++// multi_proxy: every client, so a new connection can see the others' intervals.
++static constexpr uint8_t MAX_CLIENTS = 9;
++static BluedroidGattClient *clients[MAX_CLIENTS];  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
++static uint8_t client_count = 0;                   // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
++// Highest interval an open may use (15 ms): discovery stays fast.
++static constexpr uint16_t ADAPTIVE_MAX_INTERVAL = 12;
++// An S3/C3 controller refuses a clashing open within milliseconds, before CONNECT_EVT.
++static constexpr uint32_t REFUSED_WITHIN_MS = 1000;
++static constexpr uint32_t REOPEN_DELAY_MS = 100;
++static constexpr uint8_t MAX_OPEN_RETRIES = 6;
++
++struct PendingNotify {
++  BluedroidGattClient *client;
++  uint16_t handle;
++  bool enable;
++};
++static constexpr uint8_t MAX_PENDING_NOTIFY = 16;
++static PendingNotify pending_notify[MAX_PENDING_NOTIFY];  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
++static uint8_t pending_notify_count = 0;                  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
++#endif
++
+ // ---- tracker surface ----
+ 
+ void BluedroidGattClient::connect() { this->tracker_connect_(); }
+@@ -52,6 +78,10 @@ void BluedroidGattClient::disconnect() {
+ void BluedroidGattClient::setup() {
+   static uint8_t connection_index = 0;
+   this->connection_index_ = connection_index++;
++#ifdef USE_MULTI_PROXY
++  if (client_count < MAX_CLIENTS)
++    clients[client_count++] = this;
++#endif
+ }
+ 
+ void BluedroidGattClient::loop() {
+@@ -61,6 +91,19 @@ void BluedroidGattClient::loop() {
+   }
+   auto st = this->state();
+   if (st == ClientState::INIT) {
++#ifdef USE_MULTI_PROXY
++    if (multi_proxy::global_multi_proxy != nullptr &&
++        this->connection_index_ >= multi_proxy::global_multi_proxy->active_slots()) {
++      // Not offered this boot: leave it unregistered, so it uses no client app.
++      this->set_idle_();
++      return;
++    }
++    if (shared_app_() && this->connection_index_ != 0) {
++      // Takes the first slot's app when it registers; connect() refuses until then.
++      this->set_idle_();
++      return;
++    }
++#endif
+     // Parity with BLEClientBase: a failed registration marks the slot
+     // failed and idles it without retry.
+     auto ret = esp_ble_gattc_app_register(this->app_id);
+@@ -174,9 +217,31 @@ void BluedroidGattClient::tracker_connect_() {
+       timeout = FAST_CONN_TIMEOUT;
+     }
+   }
++#ifdef USE_MULTI_PROXY
++  this->open_retries_ = 0;
++  this->open_interval_ = 0;
++  this->open_timeout_ = timeout;
++  if (multi_proxy::global_multi_proxy != nullptr && multi_proxy::global_multi_proxy->adaptive_open()) {
++    // One fixed value that clashes with no open connection: given a range, an
++    // S3/C3 controller picks a clashing value and refuses the open.
++    uint16_t x = pick_open_interval_(this->relaxed_open_ ? MEDIUM_MIN_CONN_INTERVAL : FAST_MIN_CONN_INTERVAL, this);
++    if (x != 0) {
++      min_interval = x;
++      max_interval = x;
++      this->open_interval_ = x;
++    }
++  }
++#endif
++  this->issue_open_(min_interval, max_interval, timeout);
++}
++
++void BluedroidGattClient::issue_open_(uint16_t min_interval, uint16_t max_interval, uint16_t timeout) {
+   this->check_and_log_error_(
+       "esp_ble_gap_set_prefer_conn_params",
+       esp_ble_gap_set_prefer_conn_params(this->remote_bda_, min_interval, max_interval, 0, timeout));
++#ifdef USE_MULTI_PROXY
++  this->open_started_ = millis();
++#endif
+   auto ret = esp_ble_gattc_open(this->gattc_if_, this->remote_bda_,
+                                 static_cast<esp_ble_addr_type_t>(this->remote_addr_type_), true);
+   if (ret) {
+@@ -187,6 +252,123 @@ void BluedroidGattClient::tracker_connect_() {
+   }
+ }
+ 
++#ifdef USE_MULTI_PROXY
++bool BluedroidGattClient::current_interval_(uint16_t &out) const {
++  auto st = this->state();
++  if ((st != ClientState::CONNECTED && st != ClientState::ESTABLISHED) || this->conn_id_ == UNSET_CONN_ID)
++    return false;
++  esp_gap_conn_params_t params{};
++  // const_cast: the IDF signature takes a non-const address it only reads.
++  if (esp_ble_get_current_conn_params(const_cast<uint8_t *>(this->remote_bda_), &params) != ESP_OK ||
++      params.interval == 0)
++    return false;
++  out = params.interval;
++  return true;
++}
++
++uint16_t BluedroidGattClient::pick_open_interval_(uint16_t from, const BluedroidGattClient *self) {
++  for (uint16_t candidate = from; candidate <= ADAPTIVE_MAX_INTERVAL; candidate++) {
++    bool clash = false;
++    for (uint8_t i = 0; i < client_count && !clash; i++) {
++      uint16_t other;
++      if (clients[i] != self && clients[i]->current_interval_(other))
++        clash = other % candidate == 0 || candidate % other == 0;
++    }
++    if (!clash)
++      return candidate;
++  }
++  return 0;
++}
++
++bool BluedroidGattClient::retry_refused_open_() {
++  auto *mp = multi_proxy::global_multi_proxy;
++  // A refusal comes back at once without CONNECT_EVT; a failed establish
++  // (0x3e) or a timeout takes longer and stays with the hub's own handling.
++  if (mp == nullptr || this->conn_id_ != UNSET_CONN_ID || millis() - this->open_started_ > REFUSED_WITHIN_MS ||
++      this->disconnect_pending())
++    return false;
++  mp->note_open_refused();
++  if (this->open_interval_ == 0 || this->open_retries_ >= MAX_OPEN_RETRIES)
++    return false;
++  const uint16_t next = pick_open_interval_(this->open_interval_ + 1, this);
++  if (next == 0)
++    return false;
++  ESP_LOGI(TAG, "[%d] Open at %u refused, retrying at %u", this->connection_index_, this->open_interval_, next);
++  this->open_retries_++;
++  this->open_interval_ = next;
++  mp->note_open_retry();
++  this->set_timeout("mp_reopen", REOPEN_DELAY_MS, [this, next]() {
++    if (this->state() != ClientState::CONNECTING)
++      return;
++    if (this->disconnect_pending()) {
++      this->set_idle_();
++      this->listener_->on_connection_state(false, 0, ESP_GATT_CONN_CONN_CANCEL);
++      return;
++    }
++    this->issue_open_(next, next, this->open_timeout_);
++  });
++  return true;
++}
++
++bool BluedroidGattClient::shared_app_() {
++  return multi_proxy::global_multi_proxy != nullptr && multi_proxy::global_multi_proxy->single_app();
++}
++
++bool BluedroidGattClient::owns_address_(const esp_bd_addr_t &addr) {
++  for (uint8_t i = 0; i < client_count; i++) {
++    if (clients[i]->state() != ClientState::IDLE && clients[i]->check_addr_(addr))
++      return true;
++  }
++  return false;
++}
++
++void BluedroidGattClient::queue_notify_(BluedroidGattClient *client, uint16_t handle, bool enable) {
++  if (pending_notify_count >= MAX_PENDING_NOTIFY) {
++    ESP_LOGW(TAG, "[%d] Too many notify registrations in flight; result not tracked", client->connection_index_);
++    return;
++  }
++  pending_notify[pending_notify_count++] = PendingNotify{client, handle, enable};
++}
++
++void BluedroidGattClient::route_notify_result_(uint16_t handle, bool enable, esp_gatt_status_t status) {
++  // The host answers in request order: take the oldest matching request.
++  for (uint8_t i = 0; i < pending_notify_count; i++) {
++    if (pending_notify[i].handle != handle || pending_notify[i].enable != enable)
++      continue;
++    auto *client = pending_notify[i].client;
++    for (uint8_t j = i + 1; j < pending_notify_count; j++)
++      pending_notify[j - 1] = pending_notify[j];
++    pending_notify_count--;
++    client->listener_->on_notify_state(handle, enable, status == ESP_GATT_OK ? 0 : status);
++    return;
++  }
++  ESP_LOGD(TAG, "Notify %s result for handle 0x%04X has no waiting slot", enable ? "register" : "unregister", handle);
++}
++
++uint16_t BluedroidGattClient::hold_interval_() const {
++  return multi_proxy::global_multi_proxy != nullptr ? multi_proxy::global_multi_proxy->hold_interval() : 0;
++}
++
++uint8_t BluedroidGattClient::describe_links(char *buf, size_t len) {
++  uint8_t count = 0;
++  size_t pos = 0;
++  if (len > 0)
++    buf[0] = '\0';
++  for (uint8_t i = 0; i < client_count; i++) {
++    uint16_t interval;
++    if (!clients[i]->current_interval_(interval))
++      continue;
++    if (pos < len) {
++      int n = snprintf(buf + pos, len - pos, "%s%u", count ? "," : "", interval);
++      if (n > 0)
++        pos += n;
++    }
++    count++;
++  }
++  return count;
++}
++#endif
++
+ int BluedroidGattClient::gatt_disconnect() {
+   auto st = this->state();
+   if (st == ClientState::DISCONNECTING) {
+@@ -337,12 +519,19 @@ int BluedroidGattClient::notify_characteristic(uint16_t handle, bool enable) {
+     return ble_device_base::GATT_ERR_NOT_CONNECTED;
+   }
+   // Local registration only; the CCCD write is the API client's responsibility.
++  int ret;
+   if (enable) {
+-    return this->check_and_log_error_("esp_ble_gattc_register_for_notify",
+-                                      esp_ble_gattc_register_for_notify(this->gattc_if_, this->remote_bda_, handle));
++    ret = this->check_and_log_error_("esp_ble_gattc_register_for_notify",
++                                     esp_ble_gattc_register_for_notify(this->gattc_if_, this->remote_bda_, handle));
++  } else {
++    ret = this->check_and_log_error_("esp_ble_gattc_unregister_for_notify",
++                                     esp_ble_gattc_unregister_for_notify(this->gattc_if_, this->remote_bda_, handle));
+   }
+-  return this->check_and_log_error_("esp_ble_gattc_unregister_for_notify",
+-                                    esp_ble_gattc_unregister_for_notify(this->gattc_if_, this->remote_bda_, handle));
++#ifdef USE_MULTI_PROXY
++  if (ret == 0 && shared_app_())
++    queue_notify_(this, handle, enable);
++#endif
++  return ret;
+ }
+ 
+ int BluedroidGattClient::pair() {
+@@ -430,6 +619,12 @@ void BluedroidGattClient::log_gattc_warning_(const char *operation, int code) {
+ int BluedroidGattClient::handle_search_cmpl_(esp_gatt_status_t status) {
+   this->release_coex_priority_();
+   // Step down from the fast discovery params.
++#ifdef USE_MULTI_PROXY
++  // multi_proxy: one fixed slow value; a range lets an S3/C3 controller pick a clashing one.
++  if (this->hold_interval_() != 0) {
++    this->update_conn_params_(this->hold_interval_(), this->hold_interval_(), 0, MEDIUM_CONN_TIMEOUT, "hold");
++  } else
++#endif
+   this->update_conn_params_(MEDIUM_MIN_CONN_INTERVAL, MEDIUM_MAX_CONN_INTERVAL, 0, MEDIUM_CONN_TIMEOUT, "medium");
+   if (status != ESP_GATT_OK) {
+     // A failed discovery reads as a clean zero from the count calls below;
+@@ -636,6 +831,10 @@ void BluedroidGattClient::handle_open_evt_(esp_ble_gattc_cb_param_t *param) {
+     ESP_LOGE(TAG, "[%d] OPEN_EVT in unexpected state", this->connection_index_);
+   }
+   if (param->open.status != ESP_GATT_OK && param->open.status != ESP_GATT_ALREADY_OPEN) {
++#ifdef USE_MULTI_PROXY
++    if (this->retry_refused_open_())
++      return;
++#endif
+     this->log_gattc_warning_("Connection open", param->open.status);
+     // Never established, CLOSE_EVT may not follow.
+     this->set_idle_();
+@@ -656,6 +855,12 @@ void BluedroidGattClient::handle_open_evt_(esp_ble_gattc_cb_param_t *param) {
+   ESP_LOGI(TAG, "[%d] Connection open", this->connection_index_);
+   if (this->connection_type_ == ConnectionType::V3_WITH_CACHE) {
+     this->set_state(ClientState::ESTABLISHED);
++#ifdef USE_MULTI_PROXY
++    // No discovery to wait for: step straight down to the hold.
++    if (this->hold_interval_() != 0) {
++      this->update_conn_params_(this->hold_interval_(), this->hold_interval_(), 0, MEDIUM_CONN_TIMEOUT, "hold");
++    }
++#endif
+     // No discovery phase: report immediately with the default MTU. The
+     // cached path never waits for (or reports) the exchange - seen_mtu_
+     // suppresses the CFG_MTU report, matching the previous esp32 behavior.
+@@ -716,6 +921,14 @@ bool BluedroidGattClient::gattc_event_handler(esp_gattc_cb_event_t event, esp_ga
+     case ESP_GATTC_REG_EVT: {
+       if (param->reg.status == ESP_GATT_OK) {
+         this->gattc_if_ = esp_gattc_if;
++#ifdef USE_MULTI_PROXY
++        if (shared_app_()) {
++          // Every slot uses this app; drop results owed to the old one.
++          pending_notify_count = 0;
++          for (uint8_t i = 0; i < client_count; i++)
++            clients[i]->gattc_if_ = esp_gattc_if;
++        }
++#endif
+       } else {
+         ESP_LOGE(TAG, "[%d] gattc app registration failed, status=%d", this->connection_index_, param->reg.status);
+         this->mark_failed(
+@@ -742,6 +955,11 @@ bool BluedroidGattClient::gattc_event_handler(esp_gattc_cb_event_t event, esp_ga
+     }
+     case ESP_GATTC_OPEN_EVT: {
+       if (!this->check_addr_(param->open.remote_bda)) {
++#ifdef USE_MULTI_PROXY
++        // Shared app: the link is another slot's, or else the first slot cleans it up.
++        if (shared_app_() && (this->connection_index_ != 0 || owns_address_(param->open.remote_bda)))
++          return false;
++#endif
+         // Our interface (filtered above), stale address, so nobody tracks this link.
+         if (param->open.status == ESP_GATT_OK || param->open.status == ESP_GATT_ALREADY_OPEN) {
+           ESP_LOGW(TAG, "[%d] Closing link left by an abandoned open", this->connection_index_);
+@@ -750,6 +968,13 @@ bool BluedroidGattClient::gattc_event_handler(esp_gattc_cb_event_t event, esp_ga
+         }
+         return false;
+       }
++#ifdef USE_MULTI_PROXY
++      // Shared app: an idle slot that still remembers this address must not
++      // close the link another slot just opened to it (the close would end
++      // that slot's link, since all slots share one app).
++      if (shared_app_() && this->state() == ClientState::IDLE && owns_address_(param->open.remote_bda))
++        return false;
++#endif
+       this->handle_open_evt_(param);
+       break;
+     }
+@@ -823,11 +1048,25 @@ bool BluedroidGattClient::gattc_event_handler(esp_gattc_cb_event_t event, esp_ga
+       break;
+     }
+     case ESP_GATTC_REG_FOR_NOTIFY_EVT: {
++#ifdef USE_MULTI_PROXY
++      if (shared_app_()) {
++        if (this->connection_index_ == 0)
++          this->route_notify_result_(param->reg_for_notify.handle, true, param->reg_for_notify.status);
++        return this->connection_index_ == 0;
++      }
++#endif
+       this->listener_->on_notify_state(param->reg_for_notify.handle, true,
+                                        param->reg_for_notify.status == ESP_GATT_OK ? 0 : param->reg_for_notify.status);
+       break;
+     }
+     case ESP_GATTC_UNREG_FOR_NOTIFY_EVT: {
++#ifdef USE_MULTI_PROXY
++      if (shared_app_()) {
++        if (this->connection_index_ == 0)
++          this->route_notify_result_(param->unreg_for_notify.handle, false, param->unreg_for_notify.status);
++        return this->connection_index_ == 0;
++      }
++#endif
+       this->listener_->on_notify_state(
+           param->unreg_for_notify.handle, false,
+           param->unreg_for_notify.status == ESP_GATT_OK ? 0 : param->unreg_for_notify.status);
+diff --git a/bluetooth_connection/bluetooth_connection_bluedroid.h b/bluetooth_connection/bluetooth_connection_bluedroid.h
+index da3158a..0a098ff 100644
+--- a/bluetooth_connection/bluetooth_connection_bluedroid.h
++++ b/bluetooth_connection/bluetooth_connection_bluedroid.h
+@@ -93,6 +93,12 @@ class BluedroidGattClient final : public esp32_ble_tracker::ESPBTClient, public
+   void set_connection_type(ble_device_base::ConnectionType ct) { this->connection_type_ = ct; }
+   void set_relaxed_open(bool relaxed) { this->relaxed_open_ = relaxed; }
+ 
++#ifdef USE_MULTI_PROXY
++  /// multi_proxy: writes each open connection's interval (comma separated)
++  /// into buf and returns how many there are.
++  static uint8_t describe_links(char *buf, size_t len);
++#endif
++
+  protected:
+   bool check_addr_(const esp_bd_addr_t &addr) const;
+   void tracker_connect_();
+@@ -109,11 +115,35 @@ class BluedroidGattClient final : public esp32_ble_tracker::ESPBTClient, public
+                                 const char *param_type);
+   int check_and_log_error_(const char *operation, esp_err_t err);
+   void log_gattc_warning_(const char *operation, int code);
++  void issue_open_(uint16_t min_interval, uint16_t max_interval, uint16_t timeout);
++#ifdef USE_MULTI_PROXY
++  /// The first interval from `from` to 12 that neither divides nor is divided
++  /// by any other open connection's interval; 0 if none.
++  static uint16_t pick_open_interval_(uint16_t from, const BluedroidGattClient *self);
++  /// The connection's current interval, if it has an open link.
++  bool current_interval_(uint16_t &out) const;
++  /// After a refused open: retry at the next non-clashing interval.
++  bool retry_refused_open_();
++  uint16_t hold_interval_() const;
++  /// Single client app: every slot uses the app the first slot registers.
++  static bool shared_app_();
++  static bool owns_address_(const esp_bd_addr_t &addr);
++  /// Single client app: a notify registration's result names neither link nor
++  /// address, so results go to the slots in the order they asked.
++  static void queue_notify_(BluedroidGattClient *client, uint16_t handle, bool enable);
++  void route_notify_result_(uint16_t handle, bool enable, esp_gatt_status_t status);
++#endif
+ 
+   // Group 1: pointers / composed objects
+   ble_device_base::GattClientListener *listener_{nullptr};
+   // Group 2: 4-byte types
+   uint32_t disconnecting_started_{0};
++#ifdef USE_MULTI_PROXY
++  uint32_t open_started_{0};
++  uint16_t open_interval_{0};  // fixed interval of the current open, 0 = ESPHome's own
++  uint16_t open_timeout_{0};
++  uint8_t open_retries_{0};
++#endif
+ 
+   // Group 3: arrays
+   esp_bd_addr_t remote_bda_{};

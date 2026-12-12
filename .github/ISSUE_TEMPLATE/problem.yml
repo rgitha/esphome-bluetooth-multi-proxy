@@ -1,0 +1,72 @@
+name: Problem
+description: Something isn't working as expected
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Before posting logs, replace device addresses (like AA:BB:CC:DD:EE:FF) and anything else you'd rather not share.
+  - type: dropdown
+    id: chip
+    attributes:
+      label: Chip
+      options:
+        - ESP32
+        - ESP32-S3
+        - ESP32-C3
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: esphome_version
+    attributes:
+      label: ESPHome version
+      placeholder: "2026.12.0"
+    validations:
+      required: true
+  - type: input
+    id: release
+    attributes:
+      label: Multi-proxy release
+      description: From the proxy's log at startup, the "Multi-proxy release" line (for example "2026-12-14 (abc1234)").
+    validations:
+      required: true
+  - type: dropdown
+    id: current_config
+    attributes:
+      label: Current BLE config
+      description: Shown under Diagnostics on the proxy's page in Home Assistant.
+      options:
+        - High capacity (9 slots)
+        - Compatible (6 slots)
+        - ESPHome original (3 slots)
+        - Custom
+    validations:
+      required: true
+  - type: dropdown
+    id: hidden_settings
+    attributes:
+      label: Changed any hidden settings?
+      options:
+        - "No"
+        - "Yes (say which in the description)"
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened
+      description: What you expected, what happened instead and how many devices were connected.
+    validations:
+      required: true
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary log line
+      description: The multi_proxy line the proxy logs every 5 minutes.
+      render: text
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: The proxy's log around the problem.
+      render: text

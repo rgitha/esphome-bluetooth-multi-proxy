@@ -1,0 +1,171 @@
+name: Sync with ESPHome releases
+
+# Daily, and by hand: keep the release branch in step with ESPHome releases.
+# plan works out what to test (scripts/sync.py); test compiles both examples
+# against the candidate release tree with each ESPHome release to test, in
+# parallel; publish applies the results, raises issues and pushes the release
+# branch. Only a failure needs a person: an issue says what to fix.
+
+on:
+  schedule:
+    - cron: "23 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: sync
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      has_work: ${{ steps.plan.outputs.has_work }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check out the release branch, if it exists
+        run: |
+          if git ls-remote --exit-code --heads origin release > /dev/null; then
+            git fetch --depth 1 origin release
+            git worktree add "$RUNNER_TEMP/release" FETCH_HEAD
+          fi
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Plan
+        id: plan
+        run: |
+          python scripts/sync.py plan --pypi --state "$RUNNER_TEMP/release/release.json" \
+            --out "$RUNNER_TEMP/plan" --github-output "$GITHUB_OUTPUT"
+
+      - name: Build the candidate release tree
+        if: steps.plan.outputs.has_work == 'true'
+        run: |
+          python scripts/build_branch.py --state "$RUNNER_TEMP/plan/candidate.json" \
+            --out "$RUNNER_TEMP/plan/tree" --commit "$GITHUB_SHA"
+
+      - uses: actions/upload-artifact@v4
+        if: steps.plan.outputs.has_work == 'true'
+        with:
+          name: plan
+          path: ${{ runner.temp }}/plan
+
+  test:
+    needs: plan
+    if: needs.plan.outputs.has_work == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: plan
+          path: ${{ runner.temp }}/plan
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: platformio-${{ matrix.version }}-${{ matrix.chip }}
+
+      - name: Install ESPHome ${{ matrix.version }}
+        run: pip install "esphome==${{ matrix.version }}"
+
+      - name: Compile the ${{ matrix.chip }} example
+        id: compile
+        continue-on-error: true
+        run: |
+          python scripts/compile_example.py --tree "$RUNNER_TEMP/plan/tree" \
+            --example "examples/${{ matrix.chip }}.yaml" --work "$RUNNER_TEMP/compile"
+
+      - name: Record the result
+        run: |
+          mkdir -p "$RUNNER_TEMP/result"
+          echo "${{ steps.compile.outcome }}" > "$RUNNER_TEMP/result/${{ matrix.version }}__${{ matrix.chip }}.txt"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: result-${{ matrix.version }}-${{ matrix.chip }}
+          path: ${{ runner.temp }}/result
+
+  publish:
+    needs: [plan, test]
+    if: always() && needs.plan.outputs.has_work == 'true'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: plan
+          path: ${{ runner.temp }}/plan
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: result-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/results
+
+      - name: Check out the release branch, if it exists
+        run: |
+          if git ls-remote --exit-code --heads origin release > /dev/null; then
+            git worktree add "$RUNNER_TEMP/release" origin/release
+            git -C "$RUNNER_TEMP/release" checkout -B release
+          else
+            git worktree add --detach "$RUNNER_TEMP/release"
+            git -C "$RUNNER_TEMP/release" checkout --orphan release
+            git -C "$RUNNER_TEMP/release" rm -rfq .
+          fi
+
+      - name: Apply the results
+        id: publish
+        run: |
+          python scripts/sync.py publish --plan "$RUNNER_TEMP/plan/plan.json" --results "$RUNNER_TEMP/results" \
+            --state "$RUNNER_TEMP/release/release.json" --out "$RUNNER_TEMP/outcome" --github-output "$GITHUB_OUTPUT"
+
+      - name: Raise issues
+        run: |
+          python - "$RUNNER_TEMP/outcome/issues.json" <<'EOF' | while IFS=$'\t' read -r title body; do
+          import json, sys
+          for issue in json.load(open(sys.argv[1])):
+              print(issue["title"] + "\t" + issue["body"])
+          EOF
+            if [ -z "$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[].number')" ]; then
+              gh issue create --title "$title" --body "$body
+
+          Workflow run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            fi
+          done
+
+      - name: Build and push the release branch
+        if: steps.publish.outputs.publish == 'true'
+        run: |
+          python scripts/build_branch.py --state "$RUNNER_TEMP/outcome/state.json" \
+            --out "$RUNNER_TEMP/release" --commit "$GITHUB_SHA"
+          cd "$RUNNER_TEMP/release"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -qm "Release $(date -u +%F) from ${GITHUB_SHA::7}" || { echo "No changes"; exit 0; }
+          git push origin release

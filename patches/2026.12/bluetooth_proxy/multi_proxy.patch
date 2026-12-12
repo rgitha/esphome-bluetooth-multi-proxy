@@ -1,0 +1,78 @@
+diff --git a/bluetooth_proxy/bluetooth_proxy.cpp b/bluetooth_proxy/bluetooth_proxy.cpp
+index 9c8f3d1..6c43002 100644
+--- a/bluetooth_proxy/bluetooth_proxy.cpp
++++ b/bluetooth_proxy/bluetooth_proxy.cpp
+@@ -12,6 +12,10 @@
+ #include <cstring>
+ #include <limits>
+ 
++#ifdef USE_MULTI_PROXY
++#include "esphome/components/multi_proxy/multi_proxy.h"
++#endif
++
+ namespace esphome::bluetooth_proxy {
+ 
+ ESPHOME_LOG_TAG(TAG, "bluetooth_proxy");
+@@ -71,8 +75,8 @@ void BluetoothProxy::send_polled_scanner_state_() {
+ 
+ void BluetoothProxy::setup() {
+ #ifdef USE_BLUETOOTH_PROXY_CONNECTIONS
+-  this->connections_free_response_.limit = BLUETOOTH_PROXY_MAX_CONNECTIONS;
+-  this->connections_free_response_.free = BLUETOOTH_PROXY_MAX_CONNECTIONS;
++  this->connections_free_response_.limit = this->offered_slots_();
++  this->connections_free_response_.free = this->offered_slots_();
+ #endif
+ 
+   // Capture the configured scan mode from YAML before any API changes
+@@ -294,11 +298,20 @@ void BluetoothProxy::reset_connection_slot_(BluetoothConnection *connection, con
+   this->send_connections_free();
+ }
+ 
++uint8_t BluetoothProxy::offered_slots_() const {
++#ifdef USE_MULTI_PROXY
++  if (multi_proxy::global_multi_proxy != nullptr)
++    return std::min<uint8_t>(multi_proxy::global_multi_proxy->active_slots(), BLUETOOTH_PROXY_MAX_CONNECTIONS);
++#endif
++  return BLUETOOTH_PROXY_MAX_CONNECTIONS;
++}
++
+ BluetoothConnection *BluetoothProxy::get_connection_(uint64_t address, bool reserve) {
+   // Finish the scan before reserving: a free slot earlier in the array must
+   // not win over a later slot that already holds the address, or one device
+   // ends up on two slots with a second connection attempt racing the first.
+   BluetoothConnection *free_slot = nullptr;
++  const uint8_t offered = this->offered_slots_();
+   for (uint8_t i = 0; i < this->connection_count_; i++) {
+     auto *connection = this->connections_[i];
+     uint64_t conn_addr = connection->get_address();
+@@ -311,7 +324,7 @@ BluetoothConnection *BluetoothProxy::get_connection_(uint64_t address, bool rese
+       return connection;
+     }
+ 
+-    if (free_slot == nullptr && conn_addr == 0)
++    if (free_slot == nullptr && conn_addr == 0 && i < offered)
+       free_slot = connection;
+   }
+   if (!reserve || free_slot == nullptr)
+diff --git a/bluetooth_proxy/bluetooth_proxy.h b/bluetooth_proxy/bluetooth_proxy.h
+index 7efff34..bafe277 100644
+--- a/bluetooth_proxy/bluetooth_proxy.h
++++ b/bluetooth_proxy/bluetooth_proxy.h
+@@ -274,6 +274,8 @@ class BluetoothProxy final : public Component {
+ 
+ #ifdef USE_BLUETOOTH_PROXY_CONNECTIONS
+   BluetoothConnection *get_connection_(uint64_t address, bool reserve);
++  /// Slots offered to clients: all of them, or what multi_proxy enabled this boot.
++  uint8_t offered_slots_() const;
+   void log_connection_request_ignored_(BluetoothConnection *connection, ClientState state);
+   void log_connection_info_(BluetoothConnection *connection, const char *message);
+   void log_not_connected_gatt_(const char *action, const char *type);
+@@ -285,7 +287,7 @@ class BluetoothProxy final : public Component {
+   void update_address_slot_(uint64_t old_address, uint64_t new_address) {
+     auto &resp = this->connections_free_response_;
+     if (new_address == 0 && old_address != 0) {
+-      if (resp.free < BLUETOOTH_PROXY_MAX_CONNECTIONS) {
++      if (resp.free < resp.limit) {
+         resp.free++;
+       } else {
+         this->log_slot_accounting_mismatch_();
