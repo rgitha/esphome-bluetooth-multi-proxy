@@ -15,6 +15,7 @@ namespace esphome::multi_proxy {
 static const char *const TAG = "multi_proxy";
 
 static constexpr uint32_t SUMMARY_INTERVAL_MS = 5 * 60 * 1000;
+static constexpr uint32_t SLOTS_USED_INTERVAL_MS = 5 * 1000;
 static constexpr uint16_t MIN_INTERVAL = 6;  // BLE minimum, 7.5 ms
 static constexpr uint16_t MAX_HOLD = 100;    // 125 ms
 static constexpr uint16_t MIN_SCAN_WINDOW_MS = 10;
@@ -77,6 +78,16 @@ void MultiProxy::setup() {
 
 void MultiProxy::loop() {
   const uint32_t now = millis();
+  if (this->slots_used_ != nullptr && now - this->last_used_check_ >= SLOTS_USED_INTERVAL_MS) {
+    this->last_used_check_ = now;
+    // Open connections now, published only when the count changes.
+    char links[160];
+    const uint8_t used = bluetooth_connection::BluedroidGattClient::describe_links(links, sizeof(links));
+    if (used != this->slots_used_shown_) {
+      this->slots_used_shown_ = used;
+      this->slots_used_->publish_state(used);
+    }
+  }
   if (now - this->last_summary_ >= SUMMARY_INTERVAL_MS) {
     this->last_summary_ = now;
     this->log_summary_();

@@ -76,6 +76,7 @@ class MultiProxy : public Component {
   void set_adaptive_switch(AdaptiveSwitch *s) { this->adaptive_switch_ = s; }
   void set_preset_in_effect_sensor(text_sensor::TextSensor *s) { this->preset_in_effect_ = s; }
   void set_slots_in_effect_sensor(sensor::Sensor *s) { this->slots_in_effect_ = s; }
+  void set_slots_used_sensor(sensor::Sensor *s) { this->slots_used_ = s; }
   void set_restart_needed_sensor(text_sensor::TextSensor *s) { this->restart_needed_ = s; }
 
   // ---- read by the patched components ----
@@ -117,6 +118,9 @@ class MultiProxy : public Component {
   AdaptiveSwitch *adaptive_switch_{nullptr};
   text_sensor::TextSensor *preset_in_effect_{nullptr};
   sensor::Sensor *slots_in_effect_{nullptr};
+  sensor::Sensor *slots_used_{nullptr};
+  uint32_t last_used_check_{0};
+  int16_t slots_used_shown_{-1};
   text_sensor::TextSensor *restart_needed_{nullptr};
   uint32_t last_summary_{0};
   uint32_t open_retries_{0};

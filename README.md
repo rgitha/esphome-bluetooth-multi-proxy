@@ -100,8 +100,9 @@ Each hidden setting shows its current value. The High capacity GATT app and Slot
 ### Diagnostics
 
 - **Current BLE config:** the preset the proxy is running now. Current BLE config shows **Custom** when a hidden setting in use differs from every preset.
-- **Current slots:** the number of connections the proxy offers now.
-- Current BLE config and Current slots can differ from the settings until the proxy restarts after a change to the High capacity GATT app or Slots.
+- **Slots enabled:** the number of connections the proxy offers now.
+- **Slots used:** the number of connections open right now.
+- Current BLE config and Slots enabled can differ from the settings until the proxy restarts after a change to the High capacity GATT app or Slots.
 - **Restart needed:** Yes when a change to the High capacity GATT app or Slots is waiting for a restart.
 
 ### Buttons
