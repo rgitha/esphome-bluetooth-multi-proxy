@@ -1,0 +1,36 @@
+# Bluetooth proxy with up to 9 connections. It picks the code for the ESPHome
+# version compiling the proxy by itself.
+# Test version: fetches the components from GitHub on every compile.
+# Use it from a new proxy YAML, based on the examples in examples/test on the main branch.
+
+external_components:
+  - source: github://rgitha/esphome-bluetooth-multi-proxy@release
+    components: [bluetooth_connection, bluetooth_proxy, multi_proxy]
+    refresh: always
+
+esp32_ble:
+  max_connections: 9
+
+esp32_ble_tracker:
+
+bluetooth_proxy:
+  active: true
+  connection_slots: 9
+
+multi_proxy:
+
+button:
+  - platform: safe_mode
+    id: button_safe_mode
+    name: Safe Mode Boot
+  - platform: factory_reset
+    id: factory_reset_btn
+    name: Factory reset
+    disabled_by_default: true
+  - platform: restart
+    id: restart_btn
+    name: Restart
+  - platform: shutdown
+    id: shutdown_btn
+    name: Shutdown
+    disabled_by_default: true
