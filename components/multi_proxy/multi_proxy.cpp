@@ -78,6 +78,8 @@ void MultiProxy::setup() {
 
 void MultiProxy::loop() {
   const uint32_t now = millis();
+  if (this->scan_window_pending_ && esp32_ble_tracker::global_esp32_ble_tracker != nullptr)
+    this->apply_scan_window_();
   if (this->slots_used_ != nullptr && now - this->last_used_check_ >= SLOTS_USED_INTERVAL_MS) {
     this->last_used_check_ = now;
     // Open connections now, published only when the count changes.
@@ -143,8 +145,12 @@ void MultiProxy::save_and_publish_() {
 }
 
 void MultiProxy::apply_scan_window_() {
-  if (esp32_ble_tracker::global_esp32_ble_tracker == nullptr)
+  if (esp32_ble_tracker::global_esp32_ble_tracker == nullptr) {
+    // setup() runs before the tracker's (it must, for the slot count): apply once it runs.
+    this->scan_window_pending_ = true;
     return;
+  }
+  this->scan_window_pending_ = false;
   // The tracker counts in 0.625 ms units and picks the change up at its next scan restart.
   esp32_ble_tracker::global_esp32_ble_tracker->set_connection_scan_window(this->settings_.scan_window_ms * 8 / 5);
 }
