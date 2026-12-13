@@ -25,6 +25,7 @@ import argparse
 import datetime
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -216,7 +217,17 @@ def build(state: dict, out: Path, esphome_dirs: dict[str, Path], release_date: s
         f'#define MULTI_PROXY_RELEASE "{release_date} ({commit[:7]})"\n'
     )
 
-    (out / "multi_proxy.yaml").write_text((ROOT / "templates" / "multi_proxy.yaml").read_text())
+    package = (ROOT / "templates" / "multi_proxy.yaml").read_text()
+    (out / "multi_proxy.yaml").write_text(package)
+    # For testing: the same package, fetching the components on every compile.
+    assert package.count("    refresh: 1h\n") == 1, "templates/multi_proxy.yaml: expected one refresh: 1h"
+    test_package = package.replace("    refresh: 1h\n", "    refresh: always\n").replace(
+        "# Use it from a new proxy YAML, based on the examples in the main branch:",
+        "# Test version: fetches the components from GitHub on every compile.\n"
+        "# Use it from a new proxy YAML, based on the examples in examples/test on the main branch.",
+    )
+    test_package = re.sub(r"(?m)^#\n# packages:\n#   multi_proxy: .*\n", "", test_package)
+    (out / "multi_proxy_test.yaml").write_text(test_package)
     shutil.copy(ROOT / "LICENSE", out / "LICENSE")
     readme = [
         "# Bluetooth multi-proxy for ESPHome: release branch\n",

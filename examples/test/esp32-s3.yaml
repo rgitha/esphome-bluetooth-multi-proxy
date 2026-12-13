@@ -1,0 +1,34 @@
+# Test version: fetches the multi-proxy from GitHub on every compile.
+
+substitutions:
+  name: bt-multi-proxy
+  friendly_name: BT Multi Proxy
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+
+esp32:
+  board: esp32-s3-devkitc-1
+  framework:
+    type: esp-idf
+
+packages:
+  multi_proxy:
+    url: https://github.com/rgitha/esphome-bluetooth-multi-proxy
+    ref: release
+    files: [multi_proxy_test.yaml]
+    refresh: always
+
+api:
+  encryption:
+    key: !secret api_encryption_key
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+
+ota:
+  - platform: esphome
+
+logger:

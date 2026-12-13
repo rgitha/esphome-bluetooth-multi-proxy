@@ -63,6 +63,8 @@ A proxy keeps running its current firmware whatever happens to ESPHome; these me
 - **"The multi-proxy supports ESPHome ... This is ESPHome ...":** the ESPHome version compiling the proxy isn't supported yet, or is too old. Support for a new ESPHome release is usually added within a day; if it hasn't been, check the repo's issues.
 - **"ESPHome ... breaks the multi-proxy":** that ESPHome release is known not to work with the multi-proxy yet, and a fix is being worked on. Stay on the ESPHome release the message names until the fix is out.
 
+To test changes as soon as they're published, start from the YAMLs in [examples/test](examples/test); they fetch from GitHub on every compile.
+
 ## Settings
 
 ### Preset BLE Config
