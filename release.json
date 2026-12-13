@@ -1,7 +1,7 @@
 {
   "known_broken": {},
   "release": {
-    "commit": "3cbc87e6ab259f6dd96c350e86b1ec74ba733a5b",
+    "commit": "7289ac40e083461b332b3e38b9f0fdb162a8e940",
     "date": "2026-12-13"
   },
   "sections": [
@@ -11,7 +11,7 @@
       "start": "2026.12.0"
     }
   ],
-  "source_hash": "286ef89b44b6a31ad570759bec5fe21c2f14bac5d7697bf6736b606b5ae67169",
+  "source_hash": "c83f04e5c489afc16fa4ed429bc4bb7ec10ce4ebb4dd682c572a0b90ca2e3d83",
   "tested": {
     "2026.12.0b1": "ok",
     "2026.12.0b2": "ok",

@@ -34,6 +34,7 @@ CONF_ADAPTIVE_OPENING_INTERVAL = "adaptive_opening_interval"
 CONF_SCAN_WINDOW = "scan_window"
 CONF_PRESET_IN_EFFECT = "preset_in_effect"
 CONF_SLOTS_IN_EFFECT = "slots_in_effect"
+CONF_SLOTS_USED = "slots_used"
 CONF_RESTART_NEEDED = "restart_needed"
 
 PRESETS = [
@@ -103,12 +104,20 @@ CONFIG_SCHEMA = cv.Schema(
             entity_category=ENTITY_CATEGORY_DIAGNOSTIC, icon="mdi:tune-variant"
         ),
         cv.Optional(
-            CONF_SLOTS_IN_EFFECT, default={"name": "Current slots"}
+            CONF_SLOTS_IN_EFFECT, default={"name": "Slots enabled"}
         ): sensor.sensor_schema(
             entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
             accuracy_decimals=0,
             state_class=STATE_CLASS_MEASUREMENT,
             icon="mdi:counter",
+        ),
+        cv.Optional(
+            CONF_SLOTS_USED, default={"name": "Slots used"}
+        ): sensor.sensor_schema(
+            entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
+            accuracy_decimals=0,
+            state_class=STATE_CLASS_MEASUREMENT,
+            icon="mdi:link-variant",
         ),
         cv.Optional(
             CONF_RESTART_NEEDED, default={"name": "Restart needed"}
@@ -159,6 +168,8 @@ async def to_code(config):
     cg.add(var.set_preset_in_effect_sensor(preset_now))
     slots_now = await sensor.new_sensor(config[CONF_SLOTS_IN_EFFECT])
     cg.add(var.set_slots_in_effect_sensor(slots_now))
+    slots_used = await sensor.new_sensor(config[CONF_SLOTS_USED])
+    cg.add(var.set_slots_used_sensor(slots_used))
     restart = await text_sensor.new_text_sensor(config[CONF_RESTART_NEEDED])
     cg.add(var.set_restart_needed_sensor(restart))
 
