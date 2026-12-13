@@ -215,6 +215,8 @@ the ESP32 had no refusals):
   6.1.1.
 - **Peripherals:** 7 generic BLE peripherals. Five advertise about every 63 ms. Two advertise
   about every 200 ms and move themselves to 12 (15 ms) shortly after connecting.
+- The test component, the YAMLs and the raw data are in
+  [esphome-ble-conn-lab](https://github.com/rgitha/esphome-ble-conn-lab).
 
 ## 10. Related
 
