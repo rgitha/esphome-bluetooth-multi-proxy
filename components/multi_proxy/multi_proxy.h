@@ -121,6 +121,7 @@ class MultiProxy : public Component {
   sensor::Sensor *slots_used_{nullptr};
   uint32_t last_used_check_{0};
   int16_t slots_used_shown_{-1};
+  bool scan_window_pending_{false};  // the tracker wasn't running yet: apply from loop()
   text_sensor::TextSensor *restart_needed_{nullptr};
   uint32_t last_summary_{0};
   uint32_t open_retries_{0};
