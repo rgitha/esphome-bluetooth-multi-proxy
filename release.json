@@ -1,0 +1,20 @@
+{
+  "known_broken": {},
+  "release": {
+    "commit": "7fc9ea65ae99c4a69e4dec2e392e45f7d1bb5d81",
+    "date": "2026-12-13"
+  },
+  "sections": [
+    {
+      "patch_set": "2026.12",
+      "source": "2026.12.0b3",
+      "start": "2026.12.0"
+    }
+  ],
+  "source_hash": "4b5ded6ca7fe747652074f86c9820d17cfaf2feee9b0371129f74677a71c4f08",
+  "tested": {
+    "2026.12.0b1": "ok",
+    "2026.12.0b2": "ok",
+    "2026.12.0b3": "ok"
+  }
+}
