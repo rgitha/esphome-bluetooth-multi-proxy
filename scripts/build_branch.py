@@ -222,7 +222,8 @@ def build(state: dict, out: Path, esphome_dirs: dict[str, Path], release_date: s
         "# Bluetooth multi-proxy for ESPHome: release branch\n",
         f"Release {release_date} ({commit[:7]}). Built automatically; see the main branch for how to use "
         "the multi-proxy:\nhttps://github.com/rgitha/esphome-bluetooth-multi-proxy\n",
-        f"Supported ESPHome versions: **{first}** to **{last}**.\n",
+        (f"Supported ESPHome versions: **{first}** to **{last}**.\n" if first != last
+         else f"Supported ESPHome version: **{first}**.\n"),
         "Each ESPHome release range uses the multi-proxy code built from one ESPHome release:\n",
     ]
     starts = [s["start"] for s in sections]
