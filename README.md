@@ -4,6 +4,10 @@ An ESPHome Bluetooth proxy built for many simultaneous connections. It keeps up 
 
 The multi-proxy is a fork of ESPHome's own Bluetooth proxy, with a few changes. You set it up as a new proxy, from a short YAML file based on the example below.
 
+Here is a screenshot of one proxy holding 7 connections right now:
+
+<img width="812" height="611" alt="BT-Multiproxy-7conn-ss" src="https://github.com/user-attachments/assets/359f7721-71de-41ff-9d59-01431771172d" />
+
 ## Features
 
 - **Up to 9 reliable connections** on an ESP32 or ESP32-S3.
