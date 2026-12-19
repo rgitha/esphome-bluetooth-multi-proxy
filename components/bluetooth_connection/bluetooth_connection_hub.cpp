@@ -26,6 +26,10 @@
 #include "bluetooth_connection_hub.h"
 #include "relaxed_conn_params.h"
 
+#ifdef USE_MULTI_PROXY
+#include "esphome/components/multi_proxy/multi_proxy.h"
+#endif
+
 #ifdef USE_BLUETOOTH_PROXY_CONNECTIONS
 
 #include "esphome/components/api/api_pb2.h"
@@ -154,6 +158,11 @@ void BluetoothConnection::on_connection_state(bool connected, uint16_t mtu, int 
       // through "Discovery finished" instead.
       ESP_LOGD(TAG, "[%d] [%s] Connected with cached services, sending connected (mtu=%u)", this->connection_index_,
                this->address_str_, mtu);
+#ifdef USE_MULTI_PROXY
+      // multi_proxy: the hold was already set at the open; the medium backstop would replace it
+      // (or be refused next to other links, as anything under 11 is).
+      if (multi_proxy::global_multi_proxy == nullptr || multi_proxy::global_multi_proxy->hold_interval() == 0) {
+#endif
       int param_err = this->backend_->update_connection_params(ble_device_base::MEDIUM_MIN_CONN_INTERVAL,
                                                                ble_device_base::MEDIUM_MAX_CONN_INTERVAL, 0,
                                                                ble_device_base::MEDIUM_CONN_TIMEOUT);
@@ -162,6 +171,9 @@ void BluetoothConnection::on_connection_state(bool connected, uint16_t mtu, int 
         ESP_LOGW(TAG, "[%d] [%s] conn param update failed, err=%d", this->connection_index_, this->address_str_,
                  param_err);
       }
+#ifdef USE_MULTI_PROXY
+      }
+#endif
       this->send_connected_reply_();
       this->proxy_->send_connections_free();
       return;
