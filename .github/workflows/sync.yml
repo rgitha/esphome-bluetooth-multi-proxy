@@ -1,6 +1,7 @@
 name: Sync with ESPHome releases
 
-# Daily, and by hand: keep the release branch in step with ESPHome releases.
+# Daily, on every push to main, and by hand: keep the release branch in step
+# with ESPHome releases and with main.
 # plan works out what to test (scripts/sync.py); test compiles both examples
 # against the candidate release tree with each ESPHome release to test, in
 # parallel; publish applies the results, raises issues and pushes the release
@@ -9,6 +10,8 @@ name: Sync with ESPHome releases
 on:
   schedule:
     - cron: "47 1 * * *"
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
