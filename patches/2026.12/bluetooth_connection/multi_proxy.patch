@@ -424,10 +424,18 @@ diff --git a/bluetooth_connection/bluetooth_connection_hub.cpp b/bluetooth_conne
  #ifdef USE_BLUETOOTH_PROXY_CONNECTIONS
  
  #include "esphome/components/api/api_pb2.h"
-@@ -150,6 +154,11 @@
+@@ -148,8 +152,19 @@
+       this->state_ = ClientState::ESTABLISHED;
+       // The one D-level line for a cached connect; the uncached path narrates
        // through "Discovery finished" instead.
++#ifdef USE_MULTI_PROXY
++      // multi_proxy: the reported MTU is a placeholder here; the client uses the MTU it cached.
++      ESP_LOGD(TAG, "[%d] [%s] Connected with cached services, sending connected (the client uses its cached MTU)",
++               this->connection_index_, this->address_str_);
++#else
        ESP_LOGD(TAG, "[%d] [%s] Connected with cached services, sending connected (mtu=%u)", this->connection_index_,
                 this->address_str_, mtu);
++#endif
 +#ifdef USE_MULTI_PROXY
 +      // multi_proxy: the hold was already set at the open; the medium backstop would replace it
 +      // (or be refused next to other links, as anything under 11 is).
@@ -436,7 +444,7 @@ diff --git a/bluetooth_connection/bluetooth_connection_hub.cpp b/bluetooth_conne
        int param_err = this->backend_->update_connection_params(ble_device_base::MEDIUM_MIN_CONN_INTERVAL,
                                                                 ble_device_base::MEDIUM_MAX_CONN_INTERVAL, 0,
                                                                 ble_device_base::MEDIUM_CONN_TIMEOUT);
-@@ -158,6 +167,9 @@
+@@ -158,6 +173,9 @@
          ESP_LOGW(TAG, "[%d] [%s] conn param update failed, err=%d", this->connection_index_, this->address_str_,
                   param_err);
        }
