@@ -156,8 +156,14 @@ void BluetoothConnection::on_connection_state(bool connected, uint16_t mtu, int 
       this->state_ = ClientState::ESTABLISHED;
       // The one D-level line for a cached connect; the uncached path narrates
       // through "Discovery finished" instead.
+#ifdef USE_MULTI_PROXY
+      // multi_proxy: the reported MTU is a placeholder here; the client uses the MTU it cached.
+      ESP_LOGD(TAG, "[%d] [%s] Connected with cached services, sending connected (the client uses its cached MTU)",
+               this->connection_index_, this->address_str_);
+#else
       ESP_LOGD(TAG, "[%d] [%s] Connected with cached services, sending connected (mtu=%u)", this->connection_index_,
                this->address_str_, mtu);
+#endif
 #ifdef USE_MULTI_PROXY
       // multi_proxy: the hold was already set at the open; the medium backstop would replace it
       // (or be refused next to other links, as anything under 11 is).
