@@ -1,11 +1,11 @@
 # Bluetooth multi-proxy for ESPHome: release branch
 
-Release 2026-12-20 (f33268d). Built automatically; see the main branch for how to use the multi-proxy:
+Release 2026-12-21 (f33268d). Built automatically; see the main branch for how to use the multi-proxy:
 https://github.com/rgitha/esphome-bluetooth-multi-proxy
 
 Supported ESPHome version: **2026.12**.
 
 Each ESPHome release range uses the multi-proxy code built from one ESPHome release:
 
-- ESPHome **2026.12**: built from ESPHome **2026.12.1**
+- ESPHome **2026.12**: built from ESPHome **2026.12.2**
 
